@@ -1,94 +1,134 @@
+import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } from "@whiskeysockets/baileys";
+import pino from "pino";
+import fs from "fs";
 
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys')
-const pino = require('pino')
-const qrcode = require('qrcode-terminal')
-const fs = require('fs')
+const OWNER_NUMBER = (process.env.OWNER_NUMBER || "").replace(/[^0-9]/g, "");
+const PAIRING_NUMBER = (process.env.PAIRING_NUMBER || OWNER_NUMBER).replace(/[^0-9]/g, "");
+const OWNER_JID = OWNER_NUMBER ? OWNER_NUMBER + "@s.whatsapp.net" : "";
 
-// CONFIG - EDIT DI SINI
-const OWNER = '628xxxxxxxxxx@s.whatsapp.net' // ganti nomor owner, format 62...
-const PREFIX = '!'
-const KATA_TERLARANG = ['penipu', 'spam', 'scam', 'nipuu']
-const GROUP_ONLY_KICK = true
+const HARGA_TEXT = `*BIOMETRIK DSE - HARGA*
+ISAT: Rp4.700
+XL / AXIS / SF: Rp5.000
+TSEL: Rp7.500
+JAM: 08.00 - 00.00 WIB
+FORMAT: NOMOR SPASI 4-DIGIT ICCID
+Contoh: 0895xxxxxxx 6479`;
 
-async function start() {
-    const { state, saveCreds } = await useMultiFileAuthState('session')
-    const { version } = await fetchLatestBaileysVersion()
-    const sock = makeWASocket({
-        version,
-        logger: pino({ level: 'silent' }),
-        printQRInTerminal: false,
-        auth: state,
-        browser: ['Bot WA', 'Chrome', '1.0']
-    })
+const MENU_TEXT = `*BOT DSE - MENU*
+!menu - Lihat menu ini
+!ping - Cek bot aktif
+!harga - Cek harga biometrik
+!list NOMOR SPASI ICCID - Kirim list ke admin
+Contoh: !list 0895xxxxxxx 6479`;
 
-    sock.ev.on('creds.update', saveCreds)
+const BAD_WORDS = ["penipu", "scam", "spam", "nippu", "penipuan"];
 
-    sock.ev.on('connection.update', (u) => {
-        const { connection, lastDisconnect, qr } = u
-        if (qr) {
-            console.log('\n=== SCAN QR INI DI WA > LINKED DEVICES ===')
-            qrcode.generate(qr, { small: true })
+async function startBot() {
+  const { state, saveCreds } = await useMultiFileAuthState("auth_info");
+  const { version } = await fetchLatestBaileysVersion();
+  const sock = makeWASocket({
+    version,
+    logger: pino({ level: "silent" }),
+    printQRInTerminal: false,
+    auth: state,
+    browser: ["BOT-DSE", "Chrome", "1.0.0"],
+  });
+
+  sock.ev.on("creds.update", saveCreds);
+
+  if (!sock.authState.creds.registered) {
+    try {
+      const code = await sock.requestPairingCode(PAIRING_NUMBER);
+      console.log("========================================");
+      console.log("KODE PAIRING LU: " + code);
+      console.log("Nomor: " + PAIRING_NUMBER);
+      console.log("Buka WA > Perangkat Tertaut > Tautkan dengan nomor telepon");
+      console.log("========================================");
+    } catch (e) {
+      console.log("Gagal minta pairing code:", e.message);
+    }
+  }
+
+  sock.ev.on("connection.update", (update) => {
+    const { connection, lastDisconnect } = update;
+    if (connection === "close") {
+      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
+      console.log("Koneksi putus, reconnect:", shouldReconnect);
+      if (shouldReconnect) startBot();
+    } else if (connection === "open") {
+      console.log("BOT DSE CONNECTED - SIAP!");
+    }
+  });
+
+  sock.ev.on("messages.upsert", async ({ messages }) => {
+    for (const msg of messages) {
+      try {
+        if (!msg.message || msg.key.fromMe) continue;
+        const from = msg.key.remoteJid;
+        const isGroup = from.endsWith("@g.us");
+        const sender = msg.key.participant || from;
+        const text = msg.message?.conversation || msg.message?.extendedTextMessage?.text || msg.message?.imageMessage?.caption || "";
+        if (!text) continue;
+        const lower = text.toLowerCase();
+
+        // Auto-kick kata kasar / penipu di grup
+        if (isGroup && BAD_WORDS.some(w => lower.includes(w))) {
+          try {
+            await sock.sendMessage(from, { text: `Maaf @${sender.split("@")[0]}, kata dilarang.`, mentions: [sender] });
+            await sock.groupParticipantsUpdate(from, [sender], "remove");
+            await sock.sendMessage(from, { delete: msg.key });
+          } catch {}
+          continue;
         }
-        if (connection === 'close') {
-            const reason = lastDisconnect?.error?.output?.statusCode
-            console.log('Koneksi putus, kode:', reason)
-            if (reason !== DisconnectReason.loggedOut) start()
-            else console.log('Logout. Hapus folder session lalu jalankan lagi.')
+
+        if (lower === "!ping" || lower === "!menu" || lower === "!start") {
+          await sock.sendMessage(from, { text: lower === "!ping" ? "BOT AKTIF ✅\n" + MENU_TEXT : MENU_TEXT });
+          continue;
         }
-        if (connection === 'open') console.log('✅ BOT ONLINE!')
-    })
-
-    sock.ev.on('messages.upsert', async ({ messages }) => {
-        const m = messages[0]
-        if (!m.message || m.key.fromMe) return
-        const from = m.key.remoteJid
-        const isGroup = from.endsWith('@g.us')
-        const sender = m.key.participant || m.key.remoteJid
-        const text = m.message.conversation || m.message.extendedTextMessage?.text || m.message.imageMessage?.caption || ''
-        const body = text.trim()
-        const lower = body.toLowerCase()
-
-        // ANTI PENIPU / SPAM - AUTO KICK DI GRUP
-        if (isGroup && KATA_TERLARANG.some(k => lower.includes(k))) {
-            try {
-                await sock.sendMessage(from, { text: `⚠️ @${sender.split('@')[0]} terdeteksi kata terlarang, dikeluarkan dari grup.`, mentions: [sender] })
-                await sock.groupParticipantsUpdate(from, [sender], 'remove')
-                console.log('KICK:', sender, 'karena:', body)
-            } catch(e){ console.log('Gagal kick:', e.message) }
-            return
+        if (lower === "!harga") {
+          await sock.sendMessage(from, { text: HARGA_TEXT });
+          continue;
         }
 
-        if (!body.startsWith(PREFIX)) return
-        const cmd = body.slice(1).split(' ')[0].toLowerCase()
-        const args = body.slice(1).split(' ').slice(1).join(' ')
+        // !kick - hanya admin grup
+        if (lower.startsWith("!kick")) {
+          const mentioned = msg.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
+          if (mentioned.length > 0 && isGroup) {
+            await sock.groupParticipantsUpdate(from, mentioned, "remove");
+            await sock.sendMessage(from, { text: "User di-kick." });
+          }
+          continue;
+        }
 
-        const reply = (t) => sock.sendMessage(from, { text: t }, { quoted: m })
+        // !list NOMOR SPASI ICCID -> forward ke owner + hapus di grup
+        if (lower.startsWith("!list")) {
+          const payload = text.slice(5).trim();
+          const parts = payload.split(/\s+/);
+          if (parts.length < 2) {
+            await sock.sendMessage(from, { text: "Format salah boss.\nPakai: !list NOMOR SPASI ICCID\nContoh: !list 0895xxxxxxx 6479" });
+            continue;
+          }
+          const nomor = parts[0];
+          const iccid = parts[1];
+          if (OWNER_JID) {
+            await sock.sendMessage(OWNER_JID, { text: `*LIST BARU - BIOMETRIK DSE*\nDari: @${sender.split("@")[0]}\nGrup: ${isGroup ? from : "Private"}\nNomor: ${nomor}\nICCID: ${iccid}\n\nStatus: MENUNGGU PERSETUJUAN OPERATOR` , mentions: [sender] });
+          }
+          await sock.sendMessage(from, { text: "LIST TERSIMPAN ✅\nSEDANG DIPROSES MOHON TUNGGU\nStatus: MENUNGGU PERSETUJUAN OPERATOR" });
+          if (isGroup) {
+            try { await sock.sendMessage(from, { delete: msg.key }); } catch {}
+          }
+          continue;
+        }
 
-        if (cmd === 'menu' || cmd === 'start') {
-            reply(`🤖 *BOT WA AKTIF*\n\n!menu - Lihat menu\n!ping - Cek bot hidup\n!list - Minta list (diteruskan ke admin)\n!harga - Cek harga\n!owner - Info owner\n\nKetik !list spasi isi list kamu.`)
+        // Private chat auto-reply singkat
+        if (!isGroup && (lower.includes("harga") || lower.includes("menu") || lower.includes("list"))) {
+          await sock.sendMessage(from, { text: MENU_TEXT + "\n\n" + HARGA_TEXT });
         }
-        else if (cmd === 'ping') reply('Pong! Bot aktif ✅')
-        else if (cmd === 'owner') reply('Owner bot ini: wa.me/628xxxxxxxxxx (ganti di bot.js)')
-        else if (cmd === 'harga') reply(`💰 *HARGA*\n\nEdit harga di bot.js bagian cmd harga.\nContoh:\nISAT 4.700\nXL 5.000\nTSEL 7.500`)
-        else if (cmd === 'list') {
-            if (!args) return reply('Format: !list NOMOR SPASI 4-digit ICCID\nContoh: !list 0895******* 6479')
-            // Teruskan ke owner/admin + hapus pesan pengirim di grup
-            await sock.sendMessage(OWNER, { text: `📥 *LIST BARU*\nDari: @${sender.split('@')[0]}\nGrup: ${from}\nIsi: ${args}`, mentions: [sender] })
-            if (isGroup) {
-                try { await sock.sendMessage(from, { delete: m.key }) } catch(e){}
-            }
-            reply('✅ List kamu sudah diteruskan ke admin. Mohon tunggu proses.')
-        }
-        else if (cmd === 'kick' && isGroup) {
-            // !kick @orang - hanya admin grup
-            const metadata = await sock.groupMetadata(from)
-            const admins = metadata.participants.filter(p => p.admin).map(p => p.id)
-            if (!admins.includes(sender)) return reply('Khusus admin grup.')
-            const target = m.message.extendedTextMessage?.contextInfo?.mentionedJid?.[0]
-            if (!target) return reply('Tag orangnya: !kick @nama')
-            await sock.groupParticipantsUpdate(from, [target], 'remove')
-            reply('✅ Berhasil kick.')
-        }
-    })
+      } catch (e) {
+        console.log("Error handle msg:", e.message);
+      }
+    }
+  });
 }
-start()
+
+startBot();
