@@ -43,8 +43,6 @@ async function startBot() {
       console.log("KODE PAIRING LU: " + code);
       console.log("Nomor: " + PAIRING_NUMBER);
       console.log("Buka WA > Perangkat Tertaut > Tautkan dengan nomor telepon");
-      console.log("CEPPET! Kode cuma hidup 20-30 detik!");
-      console.log("Kalau gagal, bot akan minta kode BARU otomatis. Jangan pakai kode lama.");
       console.log("========================================");
     } catch (e) {
       console.log("Gagal minta pairing code:", e.message);
@@ -54,16 +52,9 @@ async function startBot() {
   sock.ev.on("connection.update", (update) => {
     const { connection, lastDisconnect } = update;
     if (connection === "close") {
-      const code = lastDisconnect?.error?.output?.statusCode;
-      console.log("Koneksi putus, kode:", code);
-      // Jangan mati kalau belum ke-pairing. Selalu restart, kecuali benar-benar logout setelah connected.
-      const isLoggedOut = code === DisconnectReason.loggedOut && sock.authState.creds.registered;
-      if (!isLoggedOut) {
-        console.log("Restart bot dalam 3 detik + minta kode pairing baru...");
-        setTimeout(() => startBot(), 3000);
-      } else {
-        console.log("Sudah logout, hapus auth_info dan redeploy.");
-      }
+      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
+      console.log("Koneksi putus, reconnect:", shouldReconnect);
+      if (shouldReconnect) startBot();
     } else if (connection === "open") {
       console.log("BOT DSE CONNECTED - SIAP!");
     }
