@@ -29,15 +29,17 @@ async function startBot() {
   const sock = makeWASocket({
     version,
     logger: pino({ level: "silent" }),
-    printQRInTerminal: false,
+    printQRInTerminal: true,
     auth: state,
     browser: ["BOT-DSE", "Chrome", "1.0.0"],
   });
 
   sock.ev.on("creds.update", saveCreds);
 
+  const USE_QR = (process.env.USE_QR || "").toLowerCase() === "true";
+  if (USE_QR) { console.log("MODE QR AKTIF - Scan QR di Logs, jangan pakai kode pairing."); }
   // Minta pairing code SETELAH koneksi stabil - jangan langsung
-  if (!sock.authState.creds.registered) {
+  if (!sock.authState.creds.registered && !USE_QR) {
     const mintaKode = async (percobaan = 1) => {
       try {
         console.log(`Menunggu 5 detik sebelum minta kode pairing (percobaan ${percobaan})...`);
