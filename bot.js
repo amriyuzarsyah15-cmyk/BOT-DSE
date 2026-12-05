@@ -36,25 +36,43 @@ async function startBot() {
 
   sock.ev.on("creds.update", saveCreds);
 
+  // Minta pairing code SETELAH koneksi stabil - jangan langsung
   if (!sock.authState.creds.registered) {
-    try {
-      const code = await sock.requestPairingCode(PAIRING_NUMBER);
-      console.log("========================================");
-      console.log("KODE PAIRING LU: " + code);
-      console.log("Nomor: " + PAIRING_NUMBER);
-      console.log("Buka WA > Perangkat Tertaut > Tautkan dengan nomor telepon");
-      console.log("========================================");
-    } catch (e) {
-      console.log("Gagal minta pairing code:", e.message);
-    }
+    const mintaKode = async (percobaan = 1) => {
+      try {
+        console.log(`Menunggu 5 detik sebelum minta kode pairing (percobaan ${percobaan})...`);
+        await new Promise(r => setTimeout(r, 5000));
+        if (sock.authState.creds.registered) { console.log("Sudah terdaftar, batal minta kode."); return; }
+        const code = await sock.requestPairingCode(PAIRING_NUMBER);
+        console.log("========================================");
+        console.log("KODE PAIRING LU: " + code);
+        console.log("Nomor: " + PAIRING_NUMBER);
+        console.log("CEPPET! Kode cuma hidup 20-30 detik!");
+        console.log("========================================");
+      } catch (e) {
+        console.log("Gagal minta kode pairing:", e.message);
+        if (percobaan < 5) {
+          console.log("Coba lagi dalam 5 detik...");
+          setTimeout(() => mintaKode(percobaan + 1), 5000);
+        }
+      }
+    };
+    mintaKode();
   }
 
   sock.ev.on("connection.update", (update) => {
     const { connection, lastDisconnect } = update;
     if (connection === "close") {
-      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-      console.log("Koneksi putus, reconnect:", shouldReconnect);
-      if (shouldReconnect) startBot();
+      const code = lastDisconnect?.error?.output?.statusCode;
+      console.log("Koneksi putus, kode:", code);
+      // Jangan mati kalau belum ke-pairing. Selalu restart, kecuali benar-benar logout setelah connected.
+      const isLoggedOut = code === DisconnectReason.loggedOut && sock.authState.creds.registered;
+      if (!isLoggedOut) {
+        console.log("Restart bot dalam 3 detik + minta kode pairing baru...");
+        setTimeout(() => startBot(), 3000);
+      } else {
+        console.log("Sudah logout, hapus auth_info dan redeploy.");
+      }
     } else if (connection === "open") {
       console.log("BOT DSE CONNECTED - SIAP!");
     }
