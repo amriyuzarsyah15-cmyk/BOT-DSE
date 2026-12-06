@@ -23,7 +23,10 @@ Contoh: !list 0895xxxxxxx 6479`;
 
 const BAD_WORDS = ["penipu", "scam", "spam", "nippu", "penipuan"];
 
+let pairingJalan = false;
 async function startBot() {
+  if (pairingJalan) { console.log("Bot sudah jalan, skip start ganda."); return; }
+  pairingJalan = true;
   const { state, saveCreds } = await useMultiFileAuthState("auth_info");
   const { version } = await fetchLatestBaileysVersion();
   const sock = makeWASocket({
@@ -80,11 +83,17 @@ async function startBot() {
     if (connection === "close") {
       const code = lastDisconnect?.error?.output?.statusCode;
       console.log("Koneksi putus, kode:", code);
+      if (code === 405) {
+        console.log("Kode 405 = sesi lama nyangkut. Hapus auth_info, mulai dari NOL...");
+        try { fs.rmSync("auth_info", { recursive: true, force: true }); console.log("auth_info dihapus, restart bersih dalam 5 detik..."); } catch (e) { console.log("Gagal hapus auth:", e.message); }
+        pairingJalan = false; setTimeout(() => startBot(), 5000);
+        return;
+      }
       // Jangan mati kalau belum ke-pairing. Selalu restart, kecuali benar-benar logout setelah connected.
       const isLoggedOut = code === DisconnectReason.loggedOut && sock.authState.creds.registered;
       if (!isLoggedOut) {
         console.log("Restart bot dalam 3 detik + minta kode pairing baru...");
-        setTimeout(() => startBot(), 3000);
+        pairingJalan = false; setTimeout(() => startBot(), 3000);
       } else {
         console.log("Sudah logout, hapus auth_info dan redeploy.");
       }
