@@ -1,7 +1,6 @@
 import makeWASocket, { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } from "@whiskeysockets/baileys";
 import pino from "pino";
 import fs from "fs";
-import qrcode from "qrcode-terminal";
 
 const OWNER_NUMBER = (process.env.OWNER_NUMBER || "").replace(/[^0-9]/g, "");
 const PAIRING_NUMBER = (process.env.PAIRING_NUMBER || OWNER_NUMBER).replace(/[^0-9]/g, "");
@@ -71,7 +70,8 @@ async function startBot() {
       console.log("Buka link ini di browser kalau QR di bawah pecah:");
       console.log("https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=" + encodeURIComponent(qr));
       console.log("========================================");
-      try { qrcode.generate(qr, { small: true }); } catch (e) { console.log("QR text:", qr); }
+      console.log("QR string (kalau QR kotak-kotak di atas pecah, pakai link di atas):");
+      console.log(qr);
       console.log("========================================");
       console.log("Kalau cuma 1 HP: copy link di atas, buka di browser, screenshot QR-nya, terus scan dari galeri.");
       console.log("Kalau ada 2 HP: langsung scan QR di layar ini.");
